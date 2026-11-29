@@ -51,9 +51,15 @@ struct AntigravityUsageData {
     var historyIsPartial = false
     var historyDiagnostic = ""
 
+    /// Gemini weekly quota used percentage for the menu bar (excludes Claude + GPT).
     var weeklyUsedPercent: Double? {
-        quotaWindows
-            .filter { $0.cadence == .weekly }
+        if let geminiWeekly = quotaWindows.first(where: {
+            $0.cadence == .weekly && $0.family.caseInsensitiveCompare("Gemini") == .orderedSame
+        })?.usedPercent {
+            return geminiWeekly
+        }
+        return quotaWindows
+            .filter { $0.cadence == .weekly && $0.family.localizedCaseInsensitiveContains("gemini") }
             .compactMap(\.usedPercent)
             .max()
     }

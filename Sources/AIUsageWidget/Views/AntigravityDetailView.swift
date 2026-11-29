@@ -57,15 +57,13 @@ struct AntigravityStatusCard: View {
                 } else {
                     ForEach(Array(antigravity.quotaWindows.enumerated()), id: \.offset) { index, window in
                         if index > 0 { Divider().opacity(0.2) }
-                        if let remaining = window.remainingPercent {
-                            let used = 100 - remaining
+                        if let used = window.usedPercent {
                             ProgressBarRow(
                                 label: "\(window.family) \(window.cadence.rawValue.lowercased())",
-                                valueText: String(format: "%.2f%% remaining", remaining),
-                                progressPct: remaining,
+                                valueText: String(format: "%.0f%% used", used),
+                                progressPct: used,
                                 resetText: window.resetText.isEmpty ? nil : window.resetText,
-                                accentGradient: progressGradient(usedPct: used),
-                                valueColor: progressTextColor(usedPct: used)
+                                accentGradient: progressGradient(usedPct: used)
                             )
                         } else {
                             HStack {

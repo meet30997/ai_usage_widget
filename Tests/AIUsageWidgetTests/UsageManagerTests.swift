@@ -349,6 +349,26 @@ final class UsageManagerTests: XCTestCase {
         XCTAssertNil(UsageManager.antigravityWeeklyMenuBarText(for: data))
     }
 
+    func testAntigravityMenuBarUsesGeminiWeeklyInsteadOfClaudeLimit() {
+        var data = AntigravityUsageData()
+        data.hasLiveStatus = true
+        data.quotaWindows = [
+            AntigravityQuotaWindow(family: "Claude + GPT", cadence: .weekly, remainingPercent: 10, resetText: ""),
+            AntigravityQuotaWindow(family: "Gemini", cadence: .weekly, remainingPercent: 77.31, resetText: ""),
+            AntigravityQuotaWindow(family: "Gemini 4 Argon", cadence: .weekly, remainingPercent: 40, resetText: "")
+        ]
+
+        XCTAssertEqual(data.weeklyUsedPercent ?? -1, 22.69, accuracy: 0.01)
+        XCTAssertEqual(UsageManager.antigravityWeeklyMenuBarText(for: data), "23%")
+
+        // Never fall back to Claude + GPT when Gemini weekly is absent.
+        data.quotaWindows = [
+            AntigravityQuotaWindow(family: "Claude + GPT", cadence: .weekly, remainingPercent: 10, resetText: "")
+        ]
+        XCTAssertNil(data.weeklyUsedPercent)
+        XCTAssertNil(UsageManager.antigravityWeeklyMenuBarText(for: data))
+    }
+
     func testAntigravitySnapshotSurvivesConsecutiveFailuresUntilRecovery() {
         var live = AntigravityUsageData()
         live.hasLiveStatus = true
