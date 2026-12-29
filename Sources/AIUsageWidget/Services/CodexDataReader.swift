@@ -162,7 +162,7 @@ class CodexDataReader {
         return data
     }
 
-    private func applyLatestRateLimits(to data: inout CodexUsageData) {
+    func applyLatestRateLimits(to data: inout CodexUsageData) {
         guard let enumerator = FileManager.default.enumerator(
             at: URL(fileURLWithPath: sessionsDirectoryPath),
             includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
@@ -179,18 +179,20 @@ class CodexDataReader {
         .prefix(20)
 
         for (url, _) in files {
-            guard let contents = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            for line in contents.split(separator: "\n").reversed() {
-                guard let lineData = line.data(using: .utf8),
-                      let root = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any],
+            guard let handle = try? FileHandle(forReadingFrom: url) else { continue }
+            defer { try? handle.close() }
+
+            // The newest reading is near the end, so read backwards.
+            try? JSONLReader.forEachLineReversed(in: handle) { line in
+                guard JSONLReader.line(line, contains: "\"rate_limits\""),
+                      let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                       let payload = root["payload"] as? [String: Any],
-                      let rateLimits = payload["rate_limits"] as? [String: Any] else { continue }
+                      let rateLimits = payload["rate_limits"] as? [String: Any] else { return true }
 
                 applyRateLimits(rateLimits, to: &data, onlyIfMissing: true)
-                if data.fiveHourLimitUsedPct != nil && data.weeklyLimitUsedPct != nil {
-                    return
-                }
+                return data.fiveHourLimitUsedPct == nil || data.weeklyLimitUsedPct == nil
             }
+            if data.fiveHourLimitUsedPct != nil && data.weeklyLimitUsedPct != nil { return }
         }
     }
 

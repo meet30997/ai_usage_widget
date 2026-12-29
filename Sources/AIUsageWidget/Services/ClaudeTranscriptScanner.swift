@@ -108,25 +108,14 @@ final class ClaudeTranscriptScanner {
         }
         defer { try? handle.close() }
 
-        do {
-            try handle.seek(toOffset: current.parsedBytes)
-        } catch {
-            return
-        }
-        let chunk = handle.readDataToEndOfFile()
-        // Only consume complete lines; a partially written last line is
+        // Only complete lines are consumed; a partially written last line is
         // picked up on the next refresh.
-        guard let lastNewline = chunk.lastIndex(of: UInt8(ascii: "\n")) else {
-            files[url.path] = current
-            return
-        }
-        let complete = chunk[chunk.startIndex...lastNewline]
-        parse(complete, cutoff: cutoff, into: &current)
-        current.parsedBytes += UInt64(complete.count)
+        guard let consumed = try? parse(handle, cutoff: cutoff, into: &current) else { return }
+        current.parsedBytes += consumed
         files[url.path] = current
     }
 
-    private func parse(_ data: Data, cutoff: Date, into state: inout FileState) {
+    private func parse(_ handle: FileHandle, cutoff: Date, into state: inout FileState) throws -> UInt64 {
         let isoFractional = ISO8601DateFormatter()
         isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let isoPlain = ISO8601DateFormatter()
@@ -135,21 +124,24 @@ final class ClaudeTranscriptScanner {
         dayFormatter.timeZone = .current
         dayFormatter.dateFormat = "yyyy-MM-dd"
 
-        for rawLine in data.split(separator: UInt8(ascii: "\n")) {
-            guard let obj = try? JSONSerialization.jsonObject(with: rawLine) as? [String: Any],
+        return try JSONLReader.forEachLine(in: handle, from: state.parsedBytes) { rawLine in
+            // Skip other entry types without paying for a full decode.
+            guard JSONLReader.line(rawLine, contains: "\"user\"")
+                    || JSONLReader.line(rawLine, contains: "\"assistant\""),
+                  let obj = try? JSONSerialization.jsonObject(with: rawLine) as? [String: Any],
                   let type = obj["type"] as? String,
                   type == "user" || type == "assistant",
                   obj["isMeta"] as? Bool != true,
                   let timestampString = obj["timestamp"] as? String,
                   let timestamp = isoFractional.date(from: timestampString) ?? isoPlain.date(from: timestampString)
-            else { continue }
+            else { return }
 
             let isSidechain = obj["isSidechain"] as? Bool == true
             let sessionID = isSidechain ? nil : obj["sessionId"] as? String
             if let sessionID {
                 state.sessionStarts[sessionID] = min(state.sessionStarts[sessionID] ?? timestamp, timestamp)
             }
-            guard timestamp >= cutoff else { continue }
+            guard timestamp >= cutoff else { return }
 
             let message = obj["message"] as? [String: Any]
             var toolCalls = 0

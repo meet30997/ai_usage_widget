@@ -99,6 +99,56 @@ final class LocalHistoryTests: XCTestCase {
         XCTAssertEqual(summary.tokensByDay[dayString(now)]?["claude-test"]?.total, (1 + 1 + 5) + (2 + 2 + 5))
     }
 
+    func testJSONLReaderHandlesLinesSpanningChunks() throws {
+        let file = tempDir.appendingPathComponent("lines.jsonl")
+        // Multi-byte text, a blank line, and lines longer than the chunk.
+        let lines = ["a", "héllo wörld", "", String(repeating: "x", count: 50), "end"]
+        let complete = lines.joined(separator: "\n") + "\n"
+        try (complete + "partial").write(to: file, atomically: true, encoding: .utf8)
+        let expected = lines.filter { !$0.isEmpty }
+
+        for chunkSize in [1, 2, 3, 7, 16, 1024] {
+            let handle = try FileHandle(forReadingFrom: file)
+            defer { try? handle.close() }
+
+            var forward: [String] = []
+            let consumed = try JSONLReader.forEachLine(in: handle, chunkSize: chunkSize) {
+                forward.append(String(decoding: $0, as: UTF8.self))
+            }
+            XCTAssertEqual(forward, expected, "chunk size \(chunkSize)")
+            XCTAssertEqual(consumed, UInt64(complete.utf8.count))
+
+            var backward: [String] = []
+            try JSONLReader.forEachLineReversed(in: handle, chunkSize: chunkSize) {
+                backward.append(String(decoding: $0, as: UTF8.self))
+                return true
+            }
+            XCTAssertEqual(backward, ["partial"] + expected.reversed(), "chunk size \(chunkSize)")
+
+            var stopped: [String] = []
+            try JSONLReader.forEachLineReversed(in: handle, chunkSize: chunkSize) {
+                stopped.append(String(decoding: $0, as: UTF8.self))
+                return stopped.count < 2
+            }
+            XCTAssertEqual(stopped, ["partial", "end"])
+        }
+    }
+
+    func testCodexRateLimitsUseNewestReadingInSessionLog() throws {
+        let sessions = tempDir.appendingPathComponent("sessions", isDirectory: true)
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        func line(_ primary: Int, _ secondary: Int) -> String {
+            #"{"payload":{"rate_limits":{"primary":{"used_percent":\#(primary),"window_minutes":300},"secondary":{"used_percent":\#(secondary),"window_minutes":10080}}}}"#
+        }
+        let contents = [line(1, 2), line(30, 40), #"{"payload":{"type":"other"}}"#].joined(separator: "\n") + "\n"
+        try contents.write(to: sessions.appendingPathComponent("s.jsonl"), atomically: true, encoding: .utf8)
+
+        var data = CodexUsageData()
+        CodexDataReader(customPath: tempDir.appendingPathComponent("state.sqlite").path).applyLatestRateLimits(to: &data)
+        XCTAssertEqual(data.fiveHourLimitUsedPct, 30)
+        XCTAssertEqual(data.weeklyLimitUsedPct, 40)
+    }
+
     func testReadOnlyOpenHandlesWALDatabaseWithoutSharedMemoryFile() throws {
         let url = tempDir.appendingPathComponent("wal.db")
         var writer: OpaquePointer?
